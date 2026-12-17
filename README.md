@@ -29,7 +29,8 @@ python run.py
 
 By default, SQLite data is stored at `instance/paisatrack.db`. Set
 `DATABASE_URL` to use another SQLAlchemy database URL. The health endpoint is
-available at <http://127.0.0.1:5000/health>.
+available at <http://127.0.0.1:5000/health>. It runs a database `SELECT 1` and
+returns a generic `503` status if the database is unavailable.
 
 ## Supabase PostgreSQL and Vercel
 
@@ -58,6 +59,27 @@ For local testing against Supabase, set `DATABASE_URL` in the shell or IDE
 process environment before starting the app. Keep the production value in
 Vercel's encrypted environment-variable settings; this application does not
 load database credentials from a source-controlled file.
+
+### Vercel deployment
+
+The root `index.py` exports the Flask WSGI app. `vercel.json` selects Vercel's
+Flask framework preset and includes the app's templates and static assets in
+the function bundle. The preset forwards requests to Flask, which routes page,
+API, and static-file paths. No custom path rewrite is used, so Flask receives
+the original route paths.
+
+Before the first deployment, open the Vercel project settings and add these
+environment variables for the Production environment (and Preview if needed):
+
+- `DATABASE_URL`: copy the Supabase shared **Transaction pooler** URI from the
+  Supabase Connect panel; it should use port `6543`.
+- `SECRET_KEY`: a long, random, private key. Keep the same value across
+  instances and deployments.
+- `SESSION_COOKIE_SECURE`: `true` so session cookies are sent only over HTTPS.
+
+Do not put real values in this repository. SQLite remains the default when
+`DATABASE_URL` is unset, for local development. Vercel deployment is a separate
+manual step; this repository setup does not trigger a deployment.
 
 ## Initial structure
 

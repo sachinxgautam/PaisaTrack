@@ -1,10 +1,17 @@
 """Tests for local and Supabase PostgreSQL engine configuration."""
 
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from sqlalchemy import make_url
 from sqlalchemy.pool import NullPool
 
-from app import _database_engine_configuration
+import app as paisatrack_app
+from app import _database_engine_configuration, create_app, db
+from app.models import Budget, Transaction, User
 
 
 class DatabaseConfigurationTests(unittest.TestCase):
@@ -19,7 +26,7 @@ class DatabaseConfigurationTests(unittest.TestCase):
 
     def test_supabase_shared_transaction_pooler_uses_psycopg_null_pool(self):
         url, engine_options = _database_engine_configuration(
-            "postgresql://postgres.project-ref:encoded-password@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+            "postgresql://postgres.project-ref@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
         )
 
         self.assertEqual(url.drivername, "postgresql+psycopg")
@@ -45,7 +52,7 @@ class DatabaseConfigurationTests(unittest.TestCase):
 
     def test_existing_ssl_mode_and_custom_connect_args_are_preserved(self):
         url, engine_options = _database_engine_configuration(
-            "postgresql://user:password@db.example.test/paisatrack?sslmode=verify-full",
+            "postgresql://user@db.example.test/paisatrack?sslmode=verify-full",
             {"connect_args": {"application_name": "paisatrack-test"}},
         )
 
@@ -53,6 +60,97 @@ class DatabaseConfigurationTests(unittest.TestCase):
         self.assertEqual(
             engine_options["connect_args"], {"application_name": "paisatrack-test"}
         )
+
+    def test_app_factory_reads_supabase_pooler_url_from_environment(self):
+        database_url = (
+            "postgresql://postgres.project-ref@"
+            "aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+        )
+        with (
+            patch.dict(os.environ, {"DATABASE_URL": database_url}),
+            patch.object(db, "create_all"),
+            patch.object(paisatrack_app, "inspect") as inspect_database,
+        ):
+            inspect_database.return_value.get_table_names.return_value = []
+            app = create_app({"TESTING": True})
+
+        try:
+            with app.app_context():
+                engine = db.engine
+                self.assertEqual(engine.dialect.driver, "psycopg")
+                self.assertIsInstance(engine.pool, NullPool)
+                self.assertEqual(engine.url.query["sslmode"], "require")
+                self.assertEqual(engine.url.query["connect_timeout"], "10")
+                engine.dispose()
+        finally:
+            with app.app_context():
+                db.session.remove()
+                db.engine.dispose()
+
+    def test_blank_database_url_falls_back_to_sqlite(self):
+        with (
+            patch.dict(os.environ, {"DATABASE_URL": ""}),
+            patch.object(db, "create_all"),
+            patch.object(paisatrack_app, "inspect") as inspect_database,
+        ):
+            inspect_database.return_value.get_table_names.return_value = []
+            app = create_app({"TESTING": True})
+
+        try:
+            self.assertEqual(
+                make_url(app.config["SQLALCHEMY_DATABASE_URI"]).get_backend_name(),
+                "sqlite",
+            )
+        finally:
+            with app.app_context():
+                db.session.remove()
+                db.engine.dispose()
+
+    def test_startup_table_initialization_preserves_existing_finance_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sqlite_path = (Path(directory) / "existing-data.sqlite").as_posix()
+            database_url = f"sqlite:///{sqlite_path}"
+            config = {"TESTING": True, "SQLALCHEMY_DATABASE_URI": database_url}
+
+            first_app = create_app(config)
+            with first_app.app_context():
+                user = User(
+                    name="Existing User",
+                    email="existing@example.test",
+                    password_hash="test-hash",
+                )
+                db.session.add(user)
+                db.session.flush()
+                db.session.add(
+                    Transaction(
+                        user_id=user.id,
+                        amount="12.50",
+                        transaction_type="expense",
+                        category="Food",
+                    )
+                )
+                db.session.add(
+                    Budget(
+                        user_id=user.id,
+                        category="Food",
+                        monthly_limit="100.00",
+                        month="2026-12",
+                    )
+                )
+                db.session.commit()
+                db.session.remove()
+                db.engine.dispose()
+
+            restarted_app = create_app(config)
+            try:
+                with restarted_app.app_context():
+                    self.assertEqual(User.query.count(), 1)
+                    self.assertEqual(Transaction.query.count(), 1)
+                    self.assertEqual(Budget.query.count(), 1)
+            finally:
+                with restarted_app.app_context():
+                    db.session.remove()
+                    db.engine.dispose()
 
 
 if __name__ == "__main__":

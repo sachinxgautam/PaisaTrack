@@ -2,9 +2,11 @@
 
 import secrets
 import unittest
+from unittest.mock import patch
 
 from app import create_app, db
 from app.models import User
+from sqlalchemy.exc import SQLAlchemyError
 
 
 class FrontendPageTests(unittest.TestCase):
@@ -38,6 +40,33 @@ class FrontendPageTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["Location"].endswith("/login"))
         self.assertEqual(self.client.get("/api/transactions").status_code, 401)
+
+    def test_health_endpoint_checks_database(self):
+        response = self.client.get("/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json,
+            {"status": "ok", "application": "PaisaTrack", "database": "ok"},
+        )
+
+    def test_health_endpoint_hides_database_error_details(self):
+        with patch(
+            "app.routes.db.session.execute",
+            side_effect=SQLAlchemyError("private connection detail"),
+        ):
+            response = self.client.get("/health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json,
+            {
+                "status": "error",
+                "application": "PaisaTrack",
+                "database": "unavailable",
+            },
+        )
+        self.assertNotIn(b"private connection detail", response.data)
 
     def test_all_workspace_pages_render_for_signed_in_user(self):
         with self.client.session_transaction() as session:

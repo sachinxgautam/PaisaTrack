@@ -6,8 +6,8 @@ import re
 
 from flask import Blueprint, jsonify, request, session
 from flask_login import current_user, login_required, login_user, logout_user
-from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import db
@@ -26,8 +26,17 @@ _EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 @main.get("/health")
 def health_check():
-    """Return a lightweight status response for deployment checks."""
-    return jsonify(status="ok", application="PaisaTrack"), 200
+    """Check the app and its database connection without exposing details."""
+    try:
+        db.session.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify(
+            status="error",
+            application="PaisaTrack",
+            database="unavailable",
+        ), 503
+    return jsonify(status="ok", application="PaisaTrack", database="ok"), 200
 
 
 @main.get("/api/auth/csrf")
