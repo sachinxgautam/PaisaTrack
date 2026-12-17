@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Create account' if mode == 'register' else 'Sign in' }} · PaisaTrack{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<section class="auth-grid">
+  <div class="auth-art" aria-hidden="true">
+    <a class="brand auth-brand" href="{{ url_for('pages.home') }}"><span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M7 22.5 13.2 16l4.2 4.2L26 10"/><path d="M19.5 10H26v6.5"/></svg></span><span class="brand-name">paisa<span>track</span></span></a>
+    <div class="art-copy"><span class="eyebrow">A BETTER VIEW OF YOUR MONEY</span><h2>Make every<br>rupee <em>count.</em></h2><p>Your finances, brought together in one thoughtful space.</p></div>
+    <div class="art-grid-lines"></div>
+    <div class="art-glow art-glow-one"></div><div class="art-glow art-glow-two"></div>
+    <div class="art-orbit"><span class="orbit-dot"></span><span class="orbit-dot orbit-dot-two"></span><div class="orbit-center">₹</div></div>
+    <div class="art-foot"><span>PRIVATE BY DESIGN</span><span>BUILT FOR YOUR NEXT CHAPTER</span></div>
+  </div>
+  <div class="auth-form-side">
+      <div class="auth-mobile-brand"><span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M7 22.5 13.2 16l4.2 4.2L26 10"/><path d="M19.5 10H26v6.5"/></svg></span><span class="brand-name">paisa<span>track</span></span></div>
+    <div class="auth-card">
+      <div class="auth-heading"><span class="eyebrow">{% if mode == 'register' %}GET STARTED{% else %}WELCOME BACK{% endif %}</span>
+        <h1>{% if mode == 'register' %}Create your account{% else %}Sign in to PaisaTrack{% endif %}</h1>
+        <p>{% if mode == 'register' %}A calmer relationship with money starts here.{% else %}Your financial picture is right where you left it.{% endif %}</p>
+      </div>
+      <form id="auth-form" class="form-stack" data-mode="{{ mode }}" novalidate>
+        {% if mode == 'register' %}<label class="field"><span>Full name</span><input name="name" type="text" placeholder="e.g. Asha Rao" autocomplete="name" maxlength="100" required><small class="field-error" data-error="name"></small></label>{% endif %}
+        <label class="field"><span>Email address</span><input name="email" type="email" placeholder="you@example.com" autocomplete="email" maxlength="254" required><small class="field-error" data-error="email"></small></label>
+        <label class="field"><span>Password</span><div class="password-wrap"><input name="password" type="password" placeholder="{% if mode == 'register' %}At least 8 characters{% else %}Enter your password{% endif %}" autocomplete="{% if mode == 'register' %}new-password{% else %}current-password{% endif %}" minlength="8" maxlength="128" required><button class="password-toggle" type="button" data-password-toggle aria-label="Show password">Show</button></div><small class="field-error" data-error="password"></small></label>
+        <div class="auth-message" id="auth-message" role="alert"></div>
+        <button class="button button-primary button-full" type="submit"><span>{% if mode == 'register' %}Create account{% else %}Sign in{% endif %}</span><span class="button-arrow">→</span></button>
+      </form>
+      <p class="auth-switch">{% if mode == 'register' %}Already have an account? <a href="{{ url_for('pages.login_page') }}">Sign in</a>{% else %}New to PaisaTrack? <a href="{{ url_for('pages.register_page') }}">Create an account</a>{% endif %}</p>
+      <div class="auth-secure"><span>◈</span> Your financial data is private and secure</div>
+    </div>
+    <div class="auth-copyright">© PaisaTrack <span>·</span> Your money, made clearer.</div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/auth.js') }}" defer></script>{% endblock %}

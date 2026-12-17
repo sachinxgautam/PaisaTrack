@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Budgets · PaisaTrack{% endblock %}
+{% block content %}
+<section class="page-intro-row"><div><p class="muted-kicker">INTENTION OVER RESTRICTION</p><h2>Budgets</h2><p class="welcome-subtitle">Give your priorities a little room to grow.</p></div><div class="welcome-actions"><label class="month-picker"><span>◷</span><input type="month" id="budget-month" aria-label="Choose budget month"></label><button class="button button-primary" type="button" data-open-budget><span>＋</span> Create budget</button></div></section>
+<section class="budget-summary-strip">
+  <article class="summary-chip"><span class="summary-chip-icon violet-icon">◷</span><div><small>PLANNED THIS MONTH</small><strong id="budget-planned">—</strong></div></article>
+  <article class="summary-chip"><span class="summary-chip-icon blue-icon">↗</span><div><small>SPENT SO FAR</small><strong id="budget-spent">—</strong></div></article>
+  <article class="summary-chip"><span class="summary-chip-icon green-icon">◇</span><div><small>REMAINING</small><strong id="budget-remaining">—</strong></div></article>
+</section>
+<div class="section-heading"><div><span class="eyebrow">YOUR MONTHLY PLAN</span><h3>Category budgets</h3></div><span class="budget-count" id="budget-count">—</span></div>
+<section class="budget-card-grid" id="budget-list"><div class="panel loading-card">Loading your budgets…</div></section>
+<div class="modal-backdrop hidden" id="budget-modal" role="dialog" aria-modal="true" aria-labelledby="budget-modal-title">
+  <form class="modal-card modal-card-narrow" id="budget-form" novalidate>
+    <div class="modal-header"><div><span class="eyebrow">A LITTLE PLAN</span><h2 id="budget-modal-title">Create budget</h2></div><button type="button" class="icon-button modal-close" data-close-modal aria-label="Close">×</button></div>
+    <input type="hidden" name="id">
+    <div class="form-stack">
+      <label class="field"><span>Category</span><input name="category" type="text" maxlength="80" placeholder="e.g. Food or Overall" required><small class="field-hint">Use “Overall” to track expenses across every category.</small></label>
+      <label class="field"><span>Monthly limit (₹)</span><input name="monthly_limit" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" required></label>
+      <label class="field"><span>Month</span><input name="month" type="month" required></label>
+    </div>
+    <p class="form-feedback" id="budget-form-error" role="alert"></p>
+    <div class="modal-actions"><button type="button" class="button button-quiet" data-close-modal>Cancel</button><button type="submit" class="button button-primary">Save budget <span>→</span></button></div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/budgets.js') }}" defer></script>{% endblock %}

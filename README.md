@@ -1,0 +1,104 @@
+# PaisaTrack – Personal Finance Manager
+
+PaisaTrack is a Flask-based personal finance manager. This repository currently
+contains a Flask application factory, SQLAlchemy and Flask-Login setup, finance
+models, authenticated transaction routes, and monthly summaries.
+
+## Requirements
+
+- Python 3.10 or newer
+- Dependencies in `requirements.txt`
+
+## Run locally
+
+Activate your virtual environment, then install dependencies if needed:
+
+```powershell
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Set a secret key in your environment for persistent sessions. The app generates
+a random per-process key when `SECRET_KEY` is not set, which is convenient for
+local startup but will invalidate sessions after a restart.
+
+```powershell
+$env:SECRET_KEY = [guid]::NewGuid().ToString('N')
+python run.py
+```
+
+By default, SQLite data is stored at `instance/paisatrack.db`. Set
+`DATABASE_URL` to use another SQLAlchemy database URL. The health endpoint is
+available at <http://127.0.0.1:5000/health>.
+
+## Supabase PostgreSQL and Vercel
+
+For a Vercel deployment, copy the connection URI from **Supabase → Connect →
+Transaction pooler** (shared pooler, port `6543`). Add it as the `DATABASE_URL`
+environment variable in the Vercel project settings; also set `SECRET_KEY` to
+a strong, private random value. Do not commit either value or paste the real
+database password into source files. Supabase's dashboard-generated URI handles
+the required username and password encoding.
+
+The application accepts the standard `postgresql://` URI (and legacy
+`postgres://` URLs), selects the installed Psycopg 3 driver, requires SSL when
+no `sslmode` is specified, and configures the Supabase transaction pooler with
+no client-side connection pool or prepared statements. PostgreSQL connections
+have a 10-second connection timeout. For other PostgreSQL hosts, it enables
+connection health checks and uses a small recyclable pool.
+
+The Flask application factory calls SQLAlchemy `create_all()` so a new empty
+PostgreSQL database gets the existing User, Transaction, and Budget tables at
+startup. Its additive compatibility step for the `user.name` column is also
+applied when needed. This creates/updates the schema only; it does not copy
+existing rows from the local SQLite database. Local development continues to
+use `instance/paisatrack.db` when `DATABASE_URL` is unset.
+
+For local testing against Supabase, set `DATABASE_URL` in the shell or IDE
+process environment before starting the app. Keep the production value in
+Vercel's encrypted environment-variable settings; this application does not
+load database credentials from a source-controlled file.
+
+## Initial structure
+
+- `app/__init__.py` creates and configures the Flask app and extensions.
+- `app/models.py` defines the `User`, `Transaction`, and `Budget` models.
+- `app/routes.py` contains authentication, profile, transaction, budget, and
+  summary endpoints.
+- `app/templates/` and `app/static/` are reserved for the UI.
+- `run.py` is the local development entry point.
+- `instance/` stores local SQLite data and instance-specific files.
+
+The browser UI is available at `/login`, `/register`, and the protected
+`/dashboard`, `/transactions`, `/budgets`, `/analytics`, and `/settings` pages.
+Display preferences are stored locally in the browser; all financial values and
+charts come from the signed-in user's database records.
+
+## Backend API
+
+Register at `POST /api/auth/register` with `name`, `email`, and `password`, or
+sign in at `POST /api/auth/login` with `email` and `password`. Passwords must be
+8–128 characters. The profile endpoint is `GET /api/auth/profile`; sign out with
+`POST /api/auth/logout`.
+
+Fetch `GET /api/auth/csrf` first and send its `csrf_token` as the
+`X-CSRF-Token` header on every `POST`, `PUT`, `PATCH`, and `DELETE` request.
+Registration and login responses include a fresh token for the new session.
+All finance routes require an authenticated Flask-Login session. Transaction
+creation accepts `amount`, `transaction_type` (`income` or `expense`), and
+`category`; `description` and ISO `date` (`YYYY-MM-DD`) are optional. Amounts
+must be positive and use at most two decimal places. Summary routes accept an
+optional `month=YYYY-MM` query parameter and default to the current month.
+
+- `GET` / `POST` `/api/transactions`
+- `GET` / `PUT` / `PATCH` / `DELETE` `/api/transactions/<id>`
+- `GET` / `POST` `/api/budgets`
+- `GET` / `PUT` / `PATCH` / `DELETE` `/api/budgets/<id>`
+- `GET` `/api/summary/monthly`
+- `GET` `/api/summary/categories`
+
+Run the backend tests with:
+
+```powershell
+.\venv\Scripts\python.exe -m unittest discover -s tests -v
+```
