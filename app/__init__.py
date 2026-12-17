@@ -2,13 +2,16 @@
 
 import os
 import secrets
+import threading
 from pathlib import Path
 
+from click import ClickException
 from flask import Flask, jsonify, redirect, request, url_for
 from flask_login import LoginManager
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 
@@ -16,6 +19,8 @@ db = SQLAlchemy()
 login_manager = LoginManager()
 
 _TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
+_REQUIRED_TABLES = {"user", "transactions", "budgets"}
+_SCHEMA_LOCK_ID = 74617361
 
 
 def _is_vercel_environment() -> bool:
@@ -27,17 +32,59 @@ def _is_vercel_environment() -> bool:
 
 
 def _initialize_schema() -> None:
-    """Create missing tables and apply the existing additive user-name update."""
-    db.create_all()
-    # Add the Phase 3 name field to existing Phase 2 databases without
-    # discarding accounts or financial records.
-    if "user" in inspect(db.engine).get_table_names():
-        user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
-        if "name" not in user_columns:
-            with db.engine.begin() as connection:
+    """Idempotently create missing tables and apply the additive name update."""
+    # Import every model before create_all so its metadata contains the full
+    # schema even when this command runs independently of a request route.
+    from app.models import Budget, Transaction, User  # noqa: F401
+
+    table_inspector = inspect(db.engine)
+    existing_tables = set(table_inspector.get_table_names())
+    needs_name_column = (
+        "user" in existing_tables
+        and "name" not in {column["name"] for column in table_inspector.get_columns("user")}
+    )
+    if _REQUIRED_TABLES.issubset(existing_tables) and not needs_name_column:
+        return
+
+    with db.engine.begin() as connection:
+        if db.engine.dialect.name == "postgresql":
+            # Serialize cold-start DDL across concurrent serverless instances
+            # using a transaction-scoped lock compatible with Supavisor pooler.
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(:lock_id)"),
+                {"lock_id": _SCHEMA_LOCK_ID},
+            )
+        db.metadata.create_all(bind=connection, checkfirst=True)
+        # Add the Phase 3 name field to existing Phase 2 databases without
+        # discarding accounts or financial records.
+        conn_inspector = inspect(connection)
+        if "user" in set(conn_inspector.get_table_names()):
+            user_columns = {
+                column["name"] for column in conn_inspector.get_columns("user")
+            }
+            if "name" not in user_columns:
                 connection.execute(
                     text('ALTER TABLE "user" ADD COLUMN name VARCHAR(100) NOT NULL DEFAULT \'\'')
                 )
+
+    missing_tables = _REQUIRED_TABLES - set(inspect(db.engine).get_table_names())
+    if missing_tables:
+        raise RuntimeError(
+            "Schema initialization did not create required tables: "
+            + ", ".join(sorted(missing_tables))
+        )
+
+
+def _ensure_schema_ready(app: Flask) -> None:
+    """Initialize missing schema once per app instance without touching existing data."""
+    if app.extensions.get("paisatrack_schema_ready"):
+        return
+    lock = app.extensions.setdefault("paisatrack_schema_lock", threading.Lock())
+    with lock:
+        if app.extensions.get("paisatrack_schema_ready"):
+            return
+        _initialize_schema()
+        app.extensions["paisatrack_schema_ready"] = True
 
 
 def _database_engine_configuration(
@@ -108,7 +155,10 @@ def create_app(config_overrides: dict | None = None) -> Flask:
     app = Flask(
         __name__,
         template_folder="templates",
-        static_folder="static",
+        # Vercel serves project-level public/ assets through its CDN. Point
+        # Flask at the same directory so local development keeps `/static/*`.
+        static_folder=str(Path(__file__).resolve().parent.parent / "public" / "static"),
+        static_url_path="/static",
         instance_relative_config=True,
     )
 
@@ -174,12 +224,40 @@ def create_app(config_overrides: dict | None = None) -> Flask:
     app.register_blueprint(pages)
     install_csrf_protection(app)
 
+    @app.before_request
+    def ensure_schema_on_first_request():
+        if request.endpoint == "static" or request.path == "/health":
+            return None
+        try:
+            _ensure_schema_ready(app)
+        except (SQLAlchemyError, RuntimeError):
+            db.session.rollback()
+            if request.path.startswith("/api/"):
+                return jsonify(
+                    error="Database is temporarily unavailable. Please try again."
+                ), 503
+            return "Database is temporarily unavailable. Please try again.", 503
+        return None
+
+    @app.errorhandler(SQLAlchemyError)
+    def handle_database_error(_error: SQLAlchemyError):
+        db.session.rollback()
+        if request.path.startswith("/api/"):
+            return jsonify(error="A database error occurred. Please try again."), 503
+        return "A database error occurred. Please try again.", 503
+
     @app.cli.command("init-db")
     def init_db_command() -> None:
-        """Initialize or add missing schema elements without dropping records."""
-        with app.app_context():
+        """Create missing tables safely; never drop or reset existing data."""
+        try:
             _initialize_schema()
-        print("Database schema initialized.")
+        except (SQLAlchemyError, RuntimeError):
+            db.session.rollback()
+            raise ClickException(
+                "Database schema initialization failed. Check DATABASE_URL, "
+                "network access, and database schema privileges."
+            ) from None
+        print("Database schema initialized; existing tables and records were preserved.")
 
     # SQLite is convenient for local development and can be initialized on
     # startup. Production schema changes run explicitly via `flask init-db`.

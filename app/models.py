@@ -10,6 +10,9 @@ from app import db
 class User(UserMixin, db.Model):
     """A PaisaTrack account that owns transactions and budgets."""
 
+    # Keep the deployed PostgreSQL table name explicit; auth queries use `user`.
+    __tablename__ = "user"
+
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
     email = db.Column(db.String(255), unique=True, nullable=False, index=True)

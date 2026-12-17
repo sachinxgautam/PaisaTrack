@@ -51,20 +51,22 @@ connection health checks and uses a small recyclable pool.
 Local development continues to use `instance/paisatrack.db` and initializes
 missing tables automatically when `DATABASE_URL` is unset. Vercel requires
 `DATABASE_URL` and never falls back to SQLite. It also does not run schema DDL
-when a serverless function starts. Initialize a new Supabase database once from
-a trusted environment with the production `DATABASE_URL` set:
+when a serverless function starts. Initialize a new or reset Supabase database
+once from a trusted terminal:
 
-```powershell
-$env:DATABASE_URL = "<Supabase transaction pooler URI>"
-$env:SECRET_KEY = "<the same private key configured in Vercel>"
-flask --app index:app init-db
+```text
+python scripts/init_database.py --verify-registration
 ```
 
-The command creates missing tables and applies the existing additive
-`user.name` compatibility update. It does not drop tables or delete records.
-For ongoing schema evolution, use explicit reviewed migrations; `create_all()`
-does not alter existing table definitions beyond that additive compatibility
-step.
+The script uses `DATABASE_URL` from the process environment or prompts for it
+with input hidden. It creates missing tables and applies the existing additive
+`user.name` compatibility update. It never prints the URL, drops tables, or
+deletes existing records. `--verify-registration` also exercises the
+registration endpoint with a uniquely named temporary account and removes only
+that account after success. The equivalent Flask CLI command is
+`flask --app index:app init-db` when `DATABASE_URL` is already set. For ongoing
+schema evolution, use explicit reviewed migrations; `create_all()` does not
+alter existing table definitions beyond that additive compatibility step.
 
 For local testing against Supabase, set `DATABASE_URL` in the shell or IDE
 process environment before starting the app. Keep the production value in
@@ -74,10 +76,11 @@ load database credentials from a source-controlled file.
 ### Vercel deployment
 
 The root `index.py` exports the Flask WSGI app. `vercel.json` selects Vercel's
-Flask framework preset and includes the app's templates and static assets in
-the function bundle. The preset forwards requests to Flask, which routes page,
-API, and static-file paths. No custom path rewrite is used, so Flask receives
-the original route paths.
+Flask framework preset and includes the app's templates in the function
+bundle. The WSGI entrypoint is the root `index.py`; the preset sends application
+routes to Flask. Vercel serves `public/static/` assets directly, while the Flask
+static endpoint points to that same directory for local development. No custom
+path rewrite is used, so Flask receives the original page and API route paths.
 
 Before the first deployment, open the Vercel project settings and add these
 environment variables for the Production environment (and Preview if needed):
@@ -103,7 +106,8 @@ separate manual step; this repository setup does not trigger a deployment.
 - `app/models.py` defines the `User`, `Transaction`, and `Budget` models.
 - `app/routes.py` contains authentication, profile, transaction, budget, and
   summary endpoints.
-- `app/templates/` and `app/static/` are reserved for the UI.
+- `app/templates/` contains the UI templates; `public/static/` contains CSS and
+  JavaScript served from Vercel's static asset directory.
 - `run.py` is the local development entry point.
 - `instance/` stores local SQLite data and instance-specific files.
 

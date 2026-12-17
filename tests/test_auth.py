@@ -178,6 +178,58 @@ class AuthenticationApiTests(unittest.TestCase):
         self.assertEqual(create_budget.status_code, 201)
         self.assertEqual(create_budget.json["budget"]["user_id"], owner.id)
 
+    def test_full_auth_persistence_and_finance_lifecycle(self):
+        # Register a new account and verify session persists across requests.
+        register = self.register(
+            name="Meera Nair",
+            email="meera@example.com",
+            password="secure-password-42",
+        )
+        self.assertEqual(register.status_code, 201)
+        token = register.json["csrf_token"]
+
+        profile = self.client.get("/api/auth/profile")
+        self.assertEqual(profile.status_code, 200)
+        self.assertEqual(profile.json["user"]["email"], "meera@example.com")
+
+        # Create transaction and budget under the registered session.
+        tx = self.client.post(
+            "/api/transactions",
+            json={
+                "amount": "450.00",
+                "transaction_type": "expense",
+                "category": "Groceries",
+                "description": "Weekly groceries",
+                "date": "2026-12-10",
+            },
+            headers=self.headers(token),
+        )
+        self.assertEqual(tx.status_code, 201)
+
+        budget = self.client.post(
+            "/api/budgets",
+            json={"category": "Groceries", "monthly_limit": "1000.00", "month": "2026-12"},
+            headers=self.headers(token),
+        )
+        self.assertEqual(budget.status_code, 201)
+
+        # Logout invalidates session, then login restores access to user's data.
+        logout = self.client.post("/api/auth/logout", headers=self.headers(token))
+        self.assertEqual(logout.status_code, 200)
+        self.assertEqual(self.client.get("/api/auth/profile").status_code, 401)
+
+        fresh_csrf = self.csrf()
+        login = self.client.post(
+            "/api/auth/login",
+            json={"email": "meera@example.com", "password": "secure-password-42"},
+            headers=self.headers(fresh_csrf),
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(self.client.get("/dashboard").status_code, 200)
+        budgets_res = self.client.get("/api/budgets?month=2026-12")
+        self.assertEqual(budgets_res.status_code, 200)
+        self.assertEqual(budgets_res.json["budgets"][0]["used_amount"], "450.00")
+
 
 if __name__ == "__main__":
     unittest.main()
