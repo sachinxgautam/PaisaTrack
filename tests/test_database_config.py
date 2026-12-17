@@ -87,6 +87,57 @@ class DatabaseConfigurationTests(unittest.TestCase):
                 db.session.remove()
                 db.engine.dispose()
 
+    def test_vercel_requires_database_url_instead_of_falling_back_to_sqlite(self):
+        environment = {
+            "VERCEL": "1",
+            "SECRET_KEY": "test-secret",
+            "SESSION_COOKIE_SECURE": "true",
+        }
+        with patch.dict(os.environ, environment):
+            os.environ.pop("DATABASE_URL", None)
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL is required on Vercel"):
+                create_app()
+
+    def test_vercel_uses_pooler_without_startup_schema_changes(self):
+        environment = {
+            "VERCEL": "1",
+            "DATABASE_URL": (
+                "postgresql://postgres.project-ref@"
+                "aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+            ),
+            "SECRET_KEY": "test-secret",
+            "SESSION_COOKIE_SECURE": "true",
+        }
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(db, "create_all") as create_all,
+            patch.object(paisatrack_app, "inspect") as inspect_database,
+        ):
+            app = create_app({"TESTING": True})
+
+        create_all.assert_not_called()
+        inspect_database.assert_not_called()
+        self.assertTrue(app.config["SESSION_COOKIE_SECURE"])
+        self.assertIn("init-db", app.cli.commands)
+
+    def test_vercel_rejects_sqlite_and_non_pooler_database_urls(self):
+        environment = {
+            "VERCEL": "1",
+            "SECRET_KEY": "test-secret",
+            "SESSION_COOKIE_SECURE": "true",
+        }
+        with patch.dict(os.environ, environment):
+            for database_url in (
+                "sqlite:///paisatrack.db",
+                "postgresql://user@db.example.test:5432/paisatrack",
+            ):
+                with self.subTest(database_url=database_url):
+                    os.environ["DATABASE_URL"] = database_url
+                    with self.assertRaisesRegex(
+                        RuntimeError, "Supabase PostgreSQL|Supabase shared transaction pooler"
+                    ):
+                        create_app()
+
     def test_blank_database_url_falls_back_to_sqlite(self):
         with (
             patch.dict(os.environ, {"DATABASE_URL": ""}),

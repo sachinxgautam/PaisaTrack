@@ -48,12 +48,23 @@ no client-side connection pool or prepared statements. PostgreSQL connections
 have a 10-second connection timeout. For other PostgreSQL hosts, it enables
 connection health checks and uses a small recyclable pool.
 
-The Flask application factory calls SQLAlchemy `create_all()` so a new empty
-PostgreSQL database gets the existing User, Transaction, and Budget tables at
-startup. Its additive compatibility step for the `user.name` column is also
-applied when needed. This creates/updates the schema only; it does not copy
-existing rows from the local SQLite database. Local development continues to
-use `instance/paisatrack.db` when `DATABASE_URL` is unset.
+Local development continues to use `instance/paisatrack.db` and initializes
+missing tables automatically when `DATABASE_URL` is unset. Vercel requires
+`DATABASE_URL` and never falls back to SQLite. It also does not run schema DDL
+when a serverless function starts. Initialize a new Supabase database once from
+a trusted environment with the production `DATABASE_URL` set:
+
+```powershell
+$env:DATABASE_URL = "<Supabase transaction pooler URI>"
+$env:SECRET_KEY = "<the same private key configured in Vercel>"
+flask --app index:app init-db
+```
+
+The command creates missing tables and applies the existing additive
+`user.name` compatibility update. It does not drop tables or delete records.
+For ongoing schema evolution, use explicit reviewed migrations; `create_all()`
+does not alter existing table definitions beyond that additive compatibility
+step.
 
 For local testing against Supabase, set `DATABASE_URL` in the shell or IDE
 process environment before starting the app. Keep the production value in
@@ -77,9 +88,14 @@ environment variables for the Production environment (and Preview if needed):
   instances and deployments.
 - `SESSION_COOKIE_SECURE`: `true` so session cookies are sent only over HTTPS.
 
+All three variables must be configured in Vercel. `DATABASE_URL` must be the
+Supabase shared transaction pooler URI on port `6543`; missing or non-pooler
+URLs fail app initialization with a configuration error instead of selecting
+SQLite. Set the variables separately for each Vercel environment you use.
+
 Do not put real values in this repository. SQLite remains the default when
-`DATABASE_URL` is unset, for local development. Vercel deployment is a separate
-manual step; this repository setup does not trigger a deployment.
+`DATABASE_URL` is unset only for local development. Vercel deployment is a
+separate manual step; this repository setup does not trigger a deployment.
 
 ## Initial structure
 

@@ -15,6 +15,30 @@ from sqlalchemy.pool import NullPool
 db = SQLAlchemy()
 login_manager = LoginManager()
 
+_TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
+
+
+def _is_vercel_environment() -> bool:
+    """Return whether this process is running in a Vercel deployment."""
+    return (
+        os.environ.get("VERCEL", "").strip().lower() in _TRUE_ENV_VALUES
+        or bool(os.environ.get("VERCEL_ENV", "").strip())
+    )
+
+
+def _initialize_schema() -> None:
+    """Create missing tables and apply the existing additive user-name update."""
+    db.create_all()
+    # Add the Phase 3 name field to existing Phase 2 databases without
+    # discarding accounts or financial records.
+    if "user" in inspect(db.engine).get_table_names():
+        user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
+        if "name" not in user_columns:
+            with db.engine.begin() as connection:
+                connection.execute(
+                    text('ALTER TABLE "user" ADD COLUMN name VARCHAR(100) NOT NULL DEFAULT \'\'')
+                )
+
 
 def _database_engine_configuration(
     database_uri: str | URL, base_options: dict | None = None
@@ -68,6 +92,19 @@ def _database_engine_configuration(
 
 def create_app(config_overrides: dict | None = None) -> Flask:
     """Create and configure a PaisaTrack application instance."""
+    is_vercel = _is_vercel_environment()
+    database_url_from_env = os.environ.get("DATABASE_URL", "").strip()
+    secret_key_from_env = os.environ.get("SECRET_KEY", "").strip()
+    if is_vercel and not database_url_from_env:
+        raise RuntimeError(
+            "DATABASE_URL is required on Vercel. Configure the Supabase PostgreSQL "
+            "shared transaction pooler URL (port 6543)."
+        )
+    if is_vercel and not secret_key_from_env:
+        raise RuntimeError("SECRET_KEY is required on Vercel for stable secure sessions.")
+    if is_vercel and os.environ.get("SESSION_COOKIE_SECURE", "true").strip().lower() not in _TRUE_ENV_VALUES:
+        raise RuntimeError("SESSION_COOKIE_SECURE must be true on Vercel.")
+
     app = Flask(
         __name__,
         template_folder="templates",
@@ -75,16 +112,19 @@ def create_app(config_overrides: dict | None = None) -> Flask:
         instance_relative_config=True,
     )
 
-    # Keep SQLite data out of the source tree. SECRET_KEY can be provided in
-    # the environment; the generated fallback is suitable for local startup.
+    # Keep SQLite data out of the source tree. The generated key is only a
+    # local-development convenience; Vercel requires a persistent configured key.
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
-        SQLALCHEMY_DATABASE_URI=os.environ.get("DATABASE_URL") or "sqlite:///paisatrack.db",
+        SQLALCHEMY_DATABASE_URI=database_url_from_env or "sqlite:///paisatrack.db",
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
-        in {"1", "true", "yes"},
+        SESSION_COOKIE_SECURE=(
+            is_vercel
+            or os.environ.get("SESSION_COOKIE_SECURE", "").strip().lower()
+            in _TRUE_ENV_VALUES
+        ),
     )
     if config_overrides:
         app.config.update(config_overrides)
@@ -98,7 +138,16 @@ def create_app(config_overrides: dict | None = None) -> Flask:
     )
     app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options
 
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    if is_vercel:
+        if database_url.get_backend_name() != "postgresql":
+            raise RuntimeError("Vercel requires DATABASE_URL to point to Supabase PostgreSQL.")
+        if not (database_url.host or "").lower().endswith(".pooler.supabase.com") or database_url.port != 6543:
+            raise RuntimeError(
+                "On Vercel, DATABASE_URL must use the Supabase shared transaction pooler on port 6543."
+            )
+
+    if not is_vercel:
+        Path(app.instance_path).mkdir(parents=True, exist_ok=True)
 
     db.init_app(app)
     login_manager.init_app(app)
@@ -125,17 +174,17 @@ def create_app(config_overrides: dict | None = None) -> Flask:
     app.register_blueprint(pages)
     install_csrf_protection(app)
 
-    # Create the small initial schema so a fresh checkout starts immediately.
-    with app.app_context():
-        db.create_all()
-        # Add the Phase 3 name field to existing Phase 2 databases without
-        # discarding accounts or financial records.
-        if "user" in inspect(db.engine).get_table_names():
-            user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
-            if "name" not in user_columns:
-                with db.engine.begin() as connection:
-                    connection.execute(
-                        text("ALTER TABLE \"user\" ADD COLUMN name VARCHAR(100) NOT NULL DEFAULT ''")
-                    )
+    @app.cli.command("init-db")
+    def init_db_command() -> None:
+        """Initialize or add missing schema elements without dropping records."""
+        with app.app_context():
+            _initialize_schema()
+        print("Database schema initialized.")
+
+    # SQLite is convenient for local development and can be initialized on
+    # startup. Production schema changes run explicitly via `flask init-db`.
+    if not is_vercel and database_url.get_backend_name() == "sqlite":
+        with app.app_context():
+            _initialize_schema()
 
     return app
